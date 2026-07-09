@@ -23,6 +23,7 @@ from discord.ext import commands
 import anagramz
 import catread
 import funmid
+import klungocaloid
 import midi2vox
 import thingbarf
 import worble
@@ -562,12 +563,20 @@ async def tts(ctx: commands.Context, *, line:str=''):
     maxlen = 1200
     if len(line) > maxlen:
         line = "Fuck you. " + line[:maxlen]
-    sanitized = ''.join([c.lower() for c in line if c.isalnum()])
+    sanitized = ''.join([c.lower() for c in line if c.isalnum()])[:63] + '_'
     with tempfile.NamedTemporaryFile("w+", prefix=sanitized, suffix='.wav') as tempf:
         args = ['espeak', '-v', voice, '-p', f'{pitch}', '-s', f'{speed}', '-w', tempf.name, line]
         logging.info("Running: %r", args)
         subprocess.run(args)
         await ctx.channel.send(tts=True, file=discord.File(tempf.name))
+
+@bot.command('klungocaloid')
+async def vox(ctx: commands.Context, *, line:str=''):
+    """Klungo sings your line! Provide words/sentences, then an optional vgmusic.com .mid link (else we'll use one of mine)"""
+    with tempfile.NamedTemporaryFile(mode="w+b", prefix="klungosings4u", suffix='.opus') as tempf:
+        fn = tempf.name
+        rv = klungocaloid.klungocaloid(line, fn)
+        await ctx.channel.send(rv, tts=True, file=discord.File(fn))
 
 
 @bot.command('grunty')
@@ -596,7 +605,7 @@ async def twisted_talky(message: discord.Message):
          await message.channel.send('>:D')
 
 
-g_wiggle_detector = re.compile('.*?'.join('wigglethatdumpstermachine'))
+g_wiggle_detector = re.compile('.*?'.join(['wiggle','that','dumpster','machine']))
 
 
 @bot.listen('on_message')
@@ -605,7 +614,7 @@ async def wiggle_detector(message: discord.Message):
    if message.author == bot.user:
       return
 
-   if g_wiggle_detector.search(message.content.lower()) and len(message.content) < 200:
+   if 25 < len(message.content) < 200 and g_wiggle_detector.search(message.content.lower()):
       await message.channel.send('wiggle that dumpster machine')
 
 
@@ -615,6 +624,8 @@ async def talky(message: discord.Message):
    if message.author == bot.user:
       return
    elif 'klungordle' in message.content:
+      return
+   elif 'klungocaloid' in message.content:
       return
 
    if message.content.lower() == 'klungo':

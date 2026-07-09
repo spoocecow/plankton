@@ -2,6 +2,8 @@ import inspect
 import os
 import random
 import string
+import time
+
 from markov import levenshtein_distance
 
 _thisfile = inspect.getfile( inspect.currentframe() )
@@ -42,7 +44,7 @@ def _sanitize(_target:str) -> str:
          ok.append(' ')
    return ''.join(ok)
 
-def words():
+def words() -> tuple[str]:
    with open(os.path.join(cwd, 'txt', 'wordlist.txt')) as wl_f:
       _words = tuple(sorted([l.strip() for l in wl_f.readlines() if (not l.startswith('#')) and (not has_digits(l)) and len(l.strip())>1], key=len, reverse=True))
    _words = _words + ('A', 'I', 'K', 'O', 'U')
@@ -53,13 +55,21 @@ def get_anagram(target: str) -> list:
    target = _sanitize(target)
    cleantarget = target.replace(' ', '')
    candidates = [w for w in words() if _is_substr(cleantarget, w)]
+   random.shuffle(candidates)
+   start = time.time()
 
-   def _build(_target, _assembly, _candidates):
+   def _build(_target:str, _assembly:list[str], _candidates:list[str]):
       if not _target:
          # we're done..?
          yield _assembly
          return
+
+      def __close_to_median(_x:str) -> int:
+          return min(3, abs(len(_x) - (len(_target)//2)))
+
+      #for word in sorted(_candidates, key=__close_to_median, reverse=True):
       for word in sorted(_candidates, key=len, reverse=True):
+      #for word in _candidates:
          if _is_substr(_target, word) and word not in target and word not in _assembly:
 
             newtarget = _subtract(_target, word)
