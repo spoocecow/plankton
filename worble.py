@@ -67,13 +67,13 @@ def candidates(mask:str='.....', contains:str='', excludes:str='') -> Generator[
                 else:
                     yield w
 
-def candidates2(history:list[tuple[str,str,str,str]]=None) -> Generator[str, Any, None]:
+def candidates2(history:list[history_entry]=None) -> Generator[str, Any, None]:
 
     #m = re.compile(f'^{mask}$')
-    guesses = [t[0] for t in history]
-    masks = [t[1] for t in history]
-    conts = [t[2] for t in history]
-    total_excludes = ''.join([t[3].replace('.', '') for t in history])
+    guesses = [t.guess for t in history]
+    masks = [t.mask for t in history]
+    conts = [t.contains for t in history]
+    total_excludes = ''.join([t.excludes.replace('.', '') for t in history])
     for w in g_words:
         # ez: no previous guesses
         if w in guesses:
@@ -107,6 +107,17 @@ def candidates2(history:list[tuple[str,str,str,str]]=None) -> Generator[str, Any
         if skip:
             continue
 
+        # new tricky: no words containing letters in positions already marked as yellow
+        for cont in conts:
+            for i, c in enumerate(cont):
+                if c != '.' and w[i] == c:
+                    skip = True
+                    break
+            if skip:
+                break
+        if skip:
+            continue
+
         # anything surviving this Gauntlet is possible
         yield w
 
@@ -116,12 +127,14 @@ def eval_to_re(evstr:str) -> str:
 def pick(mask:str='.....', contains:str='', excludes:str='') -> str:
     return random.choice(tuple(candidates(mask, contains, excludes)))
 
-def pick2(history:list[tuple[str,str,str,str]]=[]) -> str:
+def pick2(history:list[history_entry]=None, autoplaying=False) -> str:
     default = '.' * g_width
     if history:
         _, mask, contains, excls = history[-1]
-        excludes = ''.join([e.replace('.', '') for (_,_,_,e) in history])
-        legal = list(candidates(mask, contains.replace('.', ''), excludes))
+        mask = combine_masks([t.mask for t in history])
+        contains = ''.join([t.contains.replace('.', '') for t in history])
+        excludes = ''.join([t.excludes.replace('.', '') for t in history])
+        legal = list(candidates(mask, contains, excludes))
     else:
         legal = list(candidates(mask=default))
     # for prev_guess, _, prev_contains, _ in history:
@@ -139,7 +152,7 @@ def pick2(history:list[tuple[str,str,str,str]]=[]) -> str:
                 break
 
             # smart pick would be to avoid making the same known-wrong guesses
-            if g_smart:
+            if (not autoplaying) or g_smart:
                 # yellow-space guesses
                 if prev_contains != default and re.match(prev_contains, cand):
                     ok = False
@@ -152,7 +165,7 @@ def pick2(history:list[tuple[str,str,str,str]]=[]) -> str:
     raise IndexError("whatever I give up")
 
 
-def eval_guess2(secret:str, guess:str) -> tuple[str, str, str, str]:
+def eval_guess2(secret:str, guess:str) -> tuple[history_entry, str]:
     blank = ['.'] * g_width
     mask, contains, excludes, printout = blank[:], blank[:], blank[:], blank[:]
     secret_copy = list(secret)
@@ -186,10 +199,8 @@ def eval_guess2(secret:str, guess:str) -> tuple[str, str, str, str]:
             secret_copy[secret_copy.index(gc)] = '.'  # remove left-to-right (this is my arbitrary choice, I don't know what the real game does) for subsequent guesses
 
     # TODO: this scheme still discards some word-level (as opposed to position-level) information
-    # TODO: e.g. a secret of RIFFS and a guess of RESTS doesn't (directly) prevent
-    # TODO: candidates2 from continuing to select options with 2 Ses
-    # TODO: maybe the issue is in candidates2 actually
-    return ''.join(mask), ''.join(contains), ''.join(excludes), ''.join(printout)
+    # TODO: e.g. a secret of RIFFS and a guess of RESTS doesn't (directly) record "there is exactly 1 S"
+    return history_entry(guess, ''.join(mask), ''.join(contains), ''.join(excludes)), ''.join(printout)
 
 
 g_default_stats = {1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0, STUMPED: 0}
@@ -247,6 +258,7 @@ def autoplay() -> str:
     #random.shuffle(g_words)
     secret = random.choice(g_words)
     # a good first guess shouldn't repeat letters
+    guess = ''
     if g_smart:
         bad = True
         while bad:
@@ -265,16 +277,15 @@ def autoplay() -> str:
     excludes = ''
     history = []
     while rounds < 6:
-        mask, cont, excl, round_str = eval_guess2(secret, guess)
+        hist, round_str = eval_guess2(secret, guess)
         final_str += f"||`{guess}`||  {round_str}\n"
         if guess == secret:
             update_stats('Klungo', str(rounds+1))
             return final_str
-        history.append((guess, mask, cont, excl))
-        excludes += excl
+        history.append(hist)
+        excludes += hist.excludes
         try:
-            #guess = pick(mask, cont, excludes)
-            guess = pick2(history)
+            guess = pick2(history, autoplaying=True)
         except IndexError:
             final_str += "{stumped}\n"
             update_stats('Klungo', STUMPED)
@@ -326,7 +337,7 @@ def play_round(secret, guess, state=None) -> tuple[bool|None, str, dict]:
         global g_width
         g_width = len(secret)
         load('usr/share/dict/american-english', g_width)
-    m,c,e,r = eval_guess2(secret, guess)
+    hist_entry, r = eval_guess2(secret, guess)
     state['guesses'] += 1
     rs = f"{state['guesses']} {r}"
     if guess == secret:
@@ -336,30 +347,10 @@ def play_round(secret, guess, state=None) -> tuple[bool|None, str, dict]:
         state['number'] += 1
         return False, f"Sory {{player}} that sux. it was ||{secret}||", state
     else:
-        state['history'].append((guess, m, c, e))
-        excludes = ''.join([e.replace('.', '') for (_, _, _, e) in state['history']])
-        state['total_excludes'] = excludes
-        #state['options'] = list(candidates2(state['history']))
-        # FIXME: candidates2 worse than below on RUPEE example in worble_test, but better than below on RIFFS example...
-        all_masks = combine_masks([h[1] for h in state['history']])
-        legal = list(candidates(all_masks, c.replace('.', ''), excludes))
-        default = '.' * g_width
-        for cand in legal[:]:
-            ok = True
-            for prev_guess, _, prev_contains, prev_excls in state['history']:
-                # ensure not a repeat guess
-                if prev_guess == cand:
-                    ok = False
-                    break
-                # yellow-space guesses
-                if prev_contains != default and re.match(prev_contains, cand):
-                    ok = False
-                # blank space guesses
-                if prev_excls != default and re.match(prev_excls, cand):
-                    ok = False
-            if not ok:
-                legal.remove(cand)
-        state['options'] = legal[:]
+        state['history'].append(hist_entry)
+        all_excludes = ''.join([t.excludes.replace('.', '') for t in state['history']])
+        state['total_excludes'] = all_excludes
+        state['options'] = list(candidates2(state['history']))
         return None, rs + f"||btw: you have {len(state['options'])} options||", state
 
 def play(player:str, line:str) -> str:
@@ -407,7 +398,7 @@ def play(player:str, line:str) -> str:
 
     g_state['guesses'] += 1
     try:
-        mask, cont, excl, rs = eval_guess2(secret, guess)
+        hist_entry, rs = eval_guess2(secret, guess)
         retval += f"{g_state['guesses']} {rs}"
         if guess == secret:
             retval += f"\nCongratulations, {player}!"
@@ -420,8 +411,8 @@ def play(player:str, line:str) -> str:
             g_state['number'] += 1
             g_state = reset_state(g_state)
         else:
-            g_state['history'].append( (guess, mask, cont, excl) )
-            excludes = ''.join([e.replace('.', '') for (_, _, _, e) in g_state['history']])
+            g_state['history'].append( hist_entry )
+            excludes = ''.join([t.excludes.replace('.', '') for t in g_state['history']])
             g_state['total_excludes'] = excludes
             legal = list(candidates2(g_state['history']))
             retval += f" ||btw: you have {len(legal)} options||"
@@ -455,10 +446,10 @@ def find_da_best_guess():
             continue
         scores = []
         for fake_secret in g_words:
-            m,c,e,r = eval_guess2(fake_secret, fake_guess)
+            hist_entry, r = eval_guess2(fake_secret, fake_guess)
+            m,c,e = hist_entry.mask, hist_entry.contains, hist_entry.excludes
             if (m,c,e) not in g_cand_lens:
-                fake_hist = [(fake_guess, m, c, e)]
-                legal = list(candidates2(fake_hist))
+                legal = list(candidates2([hist_entry]))
                 score = len(legal)
                 g_cand_lens[(m,c,e)] = score
             else:
