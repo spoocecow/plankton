@@ -329,7 +329,12 @@ def get_state():
     if not os.path.exists(state_fn):
         return default_state
     with open(state_fn) as state_f:
-        return json.load(state_f)
+        s = json.load(state_f)
+        fixed_history = []
+        for entry in s['history']:
+            fixed_history.append( history_entry(*entry) )
+        s['history'] = fixed_history
+        return s
 
 def save_state(state:dict):
     with open(state_fn, 'w+') as f:
