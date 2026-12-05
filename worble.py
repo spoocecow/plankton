@@ -1,3 +1,4 @@
+import collections
 import json
 import math
 import os
@@ -6,6 +7,7 @@ import re
 import string
 from typing import Never, Any, Generator
 
+history_entry = collections.namedtuple('history', ('guess', 'mask', 'contains', 'excludes'))
 
 def has_digits(_str):
    for _l in _str:
@@ -30,6 +32,20 @@ def load(wordlist:str=os.path.join('txt', 'wordlist.txt'), width=g_width):
     with open(wordlist) as f:
         g_words = [l.strip().upper() for l in f.readlines() if (not l.startswith('#')) and (not l[0].isupper()) and valid(l.strip()) and len(l.strip()) == width]
 
+def combine_masks(masks:list[str]) -> str:
+    """combine individual masks (green squares) into single result"""
+    # sanity check that all masks are same length
+    l = len(masks[0])
+    for mask in masks:
+        assert len(mask) == l
+    combined = ['.'] * l
+    for mask in masks:
+        for i, char in enumerate(mask):
+            if char != '.':
+                # masks shouldn't collide
+                assert combined[i] == '.' or combined[i] == char
+                combined[i] = char
+    return ''.join(combined)
 
 def candidates(mask:str='.....', contains:str='', excludes:str='') -> Generator[str, Any, None]:
     # hard mode assumed for now
@@ -51,13 +67,13 @@ def candidates(mask:str='.....', contains:str='', excludes:str='') -> Generator[
                 else:
                     yield w
 
-def candidates2(history:list[tuple[str,str,str,str]]=[]) -> Generator[str, Any, None]:
-    total_excludes = ''.join([e.replace('.', '') for (_, _, _, e) in history])
+def candidates2(history:list[tuple[str,str,str,str]]=None) -> Generator[str, Any, None]:
 
     #m = re.compile(f'^{mask}$')
     guesses = [t[0] for t in history]
     masks = [t[1] for t in history]
     conts = [t[2] for t in history]
+    total_excludes = ''.join([t[3].replace('.', '') for t in history])
     for w in g_words:
         # ez: no previous guesses
         if w in guesses:
@@ -136,7 +152,7 @@ def pick2(history:list[tuple[str,str,str,str]]=[]) -> str:
     raise IndexError("whatever I give up")
 
 
-def eval_guess2(secret:str, guess:str) -> (str, str, str, str):
+def eval_guess2(secret:str, guess:str) -> tuple[str, str, str, str]:
     blank = ['.'] * g_width
     mask, contains, excludes, printout = blank[:], blank[:], blank[:], blank[:]
     secret_copy = list(secret)
@@ -169,6 +185,10 @@ def eval_guess2(secret:str, guess:str) -> (str, str, str, str):
             printout[i] = '🟨'  # yellow
             secret_copy[secret_copy.index(gc)] = '.'  # remove left-to-right (this is my arbitrary choice, I don't know what the real game does) for subsequent guesses
 
+    # TODO: this scheme still discards some word-level (as opposed to position-level) information
+    # TODO: e.g. a secret of RIFFS and a guess of RESTS doesn't (directly) prevent
+    # TODO: candidates2 from continuing to select options with 2 Ses
+    # TODO: maybe the issue is in candidates2 actually
     return ''.join(mask), ''.join(contains), ''.join(excludes), ''.join(printout)
 
 
@@ -297,32 +317,10 @@ def reset_state(state:dict) -> dict:
 def clear_persistent_state():
     save_state(default_state)
 
-def avail_guessos(guess:str) -> tuple[int,str]:
-    best = 9999999999
-    bestw = '?????'
-    load('/usr/share/dict/american-english')
-    default = '.' * g_width
-    for w in g_words:
-        mask, cont, excl, rs = eval_guess2(w, guess)
-        legal = list(candidates(mask, cont.replace('.', ''), excl))
-        for cand in legal[:]:
-            ok = True
-            # yellow-space guesses
-            if cont != default and re.match(cont, cand):
-                ok = False
-            # blank space guesses
-            if excl != default and re.match(excl, cand):
-                ok = False
-            if not ok:
-                legal.remove(cand)
-        if len(legal) < best:
-            best = len(legal)
-            bestw = w
-    return best, bestw
-
 def play_round(secret, guess, state=None) -> tuple[bool|None, str, dict]:
     if not state:
         state = default_state.copy()
+        state['history'] = []
         state['secret'] = secret
     if not g_words:
         global g_width
@@ -341,7 +339,10 @@ def play_round(secret, guess, state=None) -> tuple[bool|None, str, dict]:
         state['history'].append((guess, m, c, e))
         excludes = ''.join([e.replace('.', '') for (_, _, _, e) in state['history']])
         state['total_excludes'] = excludes
-        legal = list(candidates(m, c.replace('.', ''), excludes))
+        #state['options'] = list(candidates2(state['history']))
+        # FIXME: candidates2 worse than below on RUPEE example in worble_test, but better than below on RIFFS example...
+        all_masks = combine_masks([h[1] for h in state['history']])
+        legal = list(candidates(all_masks, c.replace('.', ''), excludes))
         default = '.' * g_width
         for cand in legal[:]:
             ok = True
@@ -359,7 +360,7 @@ def play_round(secret, guess, state=None) -> tuple[bool|None, str, dict]:
             if not ok:
                 legal.remove(cand)
         state['options'] = legal[:]
-        return None, rs + f"||btw: you have {len(legal)} options||", state
+        return None, rs + f"||btw: you have {len(state['options'])} options||", state
 
 def play(player:str, line:str) -> str:
     global g_state
@@ -433,3 +434,41 @@ def play(player:str, line:str) -> str:
         return retval
     finally:
         save_state(g_state)
+
+persistent_best_guess_fn = ".worble_best_guess_stats.json"
+
+def find_da_best_guess():
+    #global g_cand_lens
+    g_cand_lens = {}
+    load('/usr/share/dict/american-english', 5)
+    standings = {}
+    best_word, best_score = ('', 1e10)
+    if os.path.exists(persistent_best_guess_fn):
+        with open(persistent_best_guess_fn) as jf:
+            standings = json.load(jf)
+            for g, score in standings.items():
+                if score < best_score:
+                    best_word, best_score = g, score
+
+    for fake_guess in g_words:
+        if fake_guess in standings:
+            continue
+        scores = []
+        for fake_secret in g_words:
+            m,c,e,r = eval_guess2(fake_secret, fake_guess)
+            if (m,c,e) not in g_cand_lens:
+                fake_hist = [(fake_guess, m, c, e)]
+                legal = list(candidates2(fake_hist))
+                score = len(legal)
+                g_cand_lens[(m,c,e)] = score
+            else:
+                score = g_cand_lens[(m,c,e)]
+            scores.append(score)
+        avg_score = sum(scores)/len(scores)
+        print(f"{fake_guess} averages {avg_score} candidates")
+        standings[fake_guess] = avg_score
+        if avg_score < best_score:
+            print("   NEW BEST!")
+            best_word, best_score = fake_guess, avg_score
+        with open(persistent_best_guess_fn, 'w+') as jf:
+            json.dump(standings, jf)

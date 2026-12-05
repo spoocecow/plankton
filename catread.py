@@ -5,6 +5,8 @@ import re
 import os, sys
 import logging
 
+from markov import levenshtein_distance
+
 g_log = logging.getLogger('catread')
 shandle = logging.StreamHandler(stream=sys.stdout)
 fhandle = logging.FileHandler('catread.log')
@@ -109,9 +111,9 @@ def is_line_bad(nick, text):
             return True
     return False
 
-def get_line(log):
+def get_line(log, hint=''):
+    logging.debug("opening %s", log)
     with open(log, encoding='cp437') as logfile:
-        logging.debug("opening %s", log)
         lines = logfile.readlines()
         line_bad = True
         is_speech = re.compile(
@@ -122,9 +124,11 @@ def get_line(log):
             """,
             re.IGNORECASE | re.MULTILINE | re.VERBOSE
         )
-        original_line = random.choice(lines)
-        line = sanitize( original_line.strip() )
+        search_tries = 50 if hint else 0
+        best_match = (9999, None)
         while line_bad:
+            original_line = random.choice(lines)
+            line = sanitize( original_line.strip() )
             match = is_speech.search(line)
             if match:
                 nick = match.group('nick')
@@ -132,20 +136,41 @@ def get_line(log):
                 tstamp = match.group('timestamp')
                 if is_line_bad(nick, text):
                     g_log.info( "this line bad: %s", line)
+                    continue
                 elif text.startswith('!'):
                     # boring read bad I hate it
                     g_log.debug("this line boring: %s", line)
+                    continue
+                elif search_tries>0:
+                    # extra processing: try to fuzzy match hint from discord line
+                    search_tries -= 1
+                    matchscore = levenshtein_distance(hint, text)
+                    if (
+                        hint.lower() in text.lower()
+                     or hint.lower() in nick.lower()
+                     or matchscore < min(len(hint),len(text))
+                   ):
+                        pass
+                    else:
+                        g_log.debug("this line no match[%d] hint[%r]: %s", matchscore, hint, line)
+                        if matchscore < best_match[0]:
+                            best_match = (matchscore, match)
+                        continue
+
+                if best_match[1]:
+                    # were we searching for something particular?
+                    match = best_match[1]
+                    g_log.info("Good enough: %s", match.groupdict())
                 else:
+                    # anything valid is fine
                     g_log.info("Good: %s", match.groupdict())
-                    info = match.groupdict()
-                    try:
-                        date = tstamp + ' ' + find_date(original_line, lines)
-                    except ValueError:
-                        date = ''
-                    info['date'] = date
-                    return info
-            original_line = random.choice(lines)
-            line = sanitize( original_line.strip() )
+                info = match.groupdict()
+                try:
+                    date = tstamp + ' ' + find_date(original_line, lines)
+                except ValueError:
+                    date = ''
+                info['date'] = date
+                return info
         return {}
 
 def find_date(line, loglines):
@@ -160,23 +185,20 @@ def get_logfile():
     return os.path.join(g_LOGDIR, random.choice(os.listdir(g_LOGDIR)) )
 
 
-def get_catread(data=None):
-    if data:
-        line = data
-        msg = catsay(line)
-    else:
-        logfile = get_logfile()
-        retries = 5
-        msg = None
-        while not msg:
-            line_info = get_line(log=logfile)
-            line = line_info.get('text')
-            nick = line_info.get('nick')
-            date = line_info.get('date')
-            msg = catsay(line, nick, date)
-            retries -= 1
-            if retries < 0:
-                return ''
+def get_catread(data=''):
+
+    logfile = get_logfile()
+    retries = 5
+    msg = None
+    while not msg:
+        line_info = get_line(log=logfile)
+        line = line_info.get('text')
+        nick = line_info.get('nick')
+        date = line_info.get('date')
+        msg = catsay(line, nick, date)
+        retries -= 1
+        if retries < 0:
+            return ''
     if msg.startswith('\n'):
         msg = msg[1:]
     while re.match(r'^\s+$', msg, re.MULTILINE | re.UNICODE):

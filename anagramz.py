@@ -96,3 +96,8 @@ def get_anagram(target: str) -> list:
       elif levenshtein_distance(sorted(restr), sorted(target)) < levenshtein_distance(sorted(closest), sorted(target)):
          closest = restr
    return ["idk man sorry. I gave up at", closest]
+
+
+if __name__ == "__main__":
+    target = input("Anagramize: ")
+    print(get_anagram(target))

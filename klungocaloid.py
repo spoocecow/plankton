@@ -37,9 +37,11 @@ def extract_midi(midi_fn:str=TOY) -> funmid.SimplyNotes:
     midi = funmid.MidiFile(midi_fn)
     return midi.to_simplynotes()
 
-def extract_midi_track(midi:funmid.SimplyNotes, track:int=1) -> FlatNotes:
+def extract_midi_track(midi:funmid.SimplyNotes) -> FlatNotes:
     # roughly follow what midi2vox.crunch does to get a simple list of notes and rests
-    track = midi.by_track()[track]
+    trax = midi.by_track()
+    # get whatever the first track is
+    track = trax.get(sorted(trax.keys())[0])
     final_notes = [n for n in track if n.what == funmid.MidiNote.NOTE_ON]
     better = midi.copy(notes=final_notes)
     flattened = {}
@@ -55,7 +57,7 @@ def extract_midi_track(midi:funmid.SimplyNotes, track:int=1) -> FlatNotes:
 def make_audio(line:str="doo "*13, midi_fn:str=TOY, final_path:str='/tmp/midifun/duhhhhhh.opus'):
     midi = extract_midi(midi_fn)
     print(midi)
-    notes = extract_midi_track(midi, TACK)
+    notes = extract_midi_track(midi)
 
     # chop up line into word wavs
     with tempfile.TemporaryDirectory() as d:
@@ -163,7 +165,7 @@ def make_final_wav(midi:funmid.SimplyNotes, notes:FlatNotes, wavs:list[str], sta
             mixstr += f"[{ffmpeg_track_tag}{i}] "
             i += 1
 
-    except StopIteration:
+    except IndexError:
         print("ran outta notes")
         finallen = i
 
@@ -182,9 +184,10 @@ def klungocaloid(line:str, tempf:str):
         syllable = random.choice(['doo', 'ba', 'dee', 'la'])
         line = ' '.join([syllable] * random.randint(15,70))
     last_token = line.split()[-1]
-    if 'https://www.vgmusic.com/music' in last_token:
+    if 'https://www.vgmusic.com/music' in last_token or 'https://vgmusic.com/music' in last_token:
         midi_url = last_token
         midi_fn = midi_url.replace("https://www.vgmusic.com/music", MIDIDIR)
+        midi_fn = midi_fn.replace("https://vgmusic.com/music", MIDIDIR)
         print(f"{midi_fn} exists? {os.path.exists(midi_fn)}")
         if not os.path.exists(midi_fn):
             midi_fn = ''
@@ -200,7 +203,11 @@ def klungocaloid(line:str, tempf:str):
         ):
             midis.extend( [Path(mdir) / Path(fn) for fn in os.listdir(mdir)] )
         midi_fn = random.choice(midis)
-    if len(line.split()) <= 1:
+
+    if len(line.split()) == 1:
+        syllable = line.strip()
+        line = ' '.join([syllable] * random.randint(15,70))
+    elif len(line.split()) == 0:
         syllable = random.choice(['doo', 'ba', 'dee', 'la'])
         line = ' '.join([syllable] * random.randint(15,70))
     print(f"final: line={line!r} midi_fn:{midi_fn}")

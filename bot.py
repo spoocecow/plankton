@@ -346,9 +346,9 @@ async def tgif(ctx: commands.Context):
    await ctx.send( msg )
 
 @bot.command(name='catread')
-async def _catread(ctx: commands.Context):
+async def _catread(ctx: commands.Context, *, line:str=''):
    """Random log line with cat"""
-   res = catread.get_catread()
+   res = catread.get_catread(line)
    await ctx.send('```{}```'.format(res))
 
 # TODO BK, acro
@@ -578,6 +578,107 @@ async def vox(ctx: commands.Context, *, line:str=''):
         rv = klungocaloid.klungocaloid(line, fn)
         await ctx.channel.send(rv, tts=True, file=discord.File(fn))
 
+MAXQUEUE = 20
+cooldown_queue = ['/home/mark/Desktop/Stupid Crap/sa/Cap/oot']  # too much manga >:{
+
+@bot.command()
+async def randompic(ctx: commands.Context):
+    """Klungo invades my privacy and uploads a random picture from my old backups. Might be bad"""
+    global cooldown_queue
+    with open('/home/mark/Desktop/klunog/rando_imgs2.txt') as flist:
+        files = flist.readlines()
+    files = [f for f in files if 'Archived threads' not in f]
+
+    def _pick():
+        _choice_l:str = random.choice(files)
+        _size, _fn = _choice_l.split(maxsplit=1)
+        return _fn.strip()
+
+    def _matchfactor(_p1, _p2):
+       """determine how equal path _p1 is to _p2 (1.0=same)"""
+       _l1, _l2 = len(_p1), len(_p2)
+       for i, (_c1, _c2) in enumerate(zip(_p1, _p2)):
+          if _c1 != _c2:
+             return i/max(_l1,_l2)
+       return min(1, min(_l1,_l2)/max(_l1,_l2))
+
+    fn = _pick()
+
+    # reroll images from recently-used directories with a descending chance
+    bad = True
+    rerolls = 5
+    while bad and rerolls > 0:
+        for i, p in enumerate(reversed(cooldown_queue)):
+            chance = (75 - ((75/MAXQUEUE)*i))/100.
+            matchf = _matchfactor(os.path.dirname(fn), p)
+            R = random.random()
+            if R < chance * matchf:
+                # reroll
+                print(f"rerolling {fn} since its dir showed up (R[{R}]<chance[{chance}]*matchf[{matchf}]) in cooldown[{i}]: {p}")
+                fn = _pick()
+                rerolls -= 1
+                break
+        else:
+            bad = False
+
+    cooldown_queue.append(os.path.dirname(fn))
+    cooldown_queue = cooldown_queue[:-1 * MAXQUEUE]
+
+    bark_choices = ["OK here's a random thing", "here's something I don't know what it is sorry", "Here's anything. Sorry."] * 2
+    if 'mark/Pictures' or 'mark/Documents' in fn:
+        bark_choices.extend(["This might be personal OH WELL", "this is not from Bad Internet at least", "@spoocecow this u?"])
+    if '_old' in fn:
+        bark_choices.extend(["This might be from Bad Internet. Sorry!!!"])
+    print(f"Uploading {fn} :I")
+    info = os.stat(fn)
+    birthdate = min(info.st_mtime, info.st_atime, info.st_ctime)
+    msg = f"{random.choice(bark_choices)}. this from {time.ctime(birthdate)}"
+    await ctx.channel.send(msg, file=discord.File(fn, spoiler=True) )
+
+@bot.command()
+async def arcade(ctx: commands.Context):
+    """TAke a look, yall:"""
+    window_ids = subprocess.check_output(['wmctrl', '-l', '-x']).decode()
+    if wid_m := re.search(r'^(?P<wid>0x[0-9a-f]{8})\s+\d+\s+(?P<desc>kitty.kitty)\s+(?P<title>.+)$', window_ids, re.MULTILINE):
+        wid = wid_m.group('wid')
+        with tempfile.TemporaryDirectory() as d:
+            fn = os.path.join(d, 'private_secrets_xxx.png')
+            subprocess.check_call(['import', '-frame', '-window', wid, f'{fn}'])
+            await ctx.channel.send("just saw this at the arcade", file=discord.File(fn))
+    else:
+        os.system("kitty python3 nes.py 30 &")
+        await ctx.channel.send("sry had to power cycle the arcade... try again?")
+
+
+@bot.command('T9')
+async def t9ify(ctx:commands.Context, *, line:str=''):
+    """T9 numbers into words (hopefully)"""
+    d = {
+        '0': '.',
+        '1': '.',
+        '2': '[ABC]',
+        '3': '[DEF]',
+        '4': '[GHI]',
+        '5': '[JKL]',
+        '6': '[MNO]',
+        '7': '[PQRS]',
+        '8': '[TUV]',
+        '9': '[WXYZ]',
+    }
+    s = line[:]
+    with open(os.path.join('txt', 'wordlist.txt')) as wl:
+        words = wl.readlines()
+    random.shuffle(words)
+    for m in re.finditer(r'(\d+)', line):
+        num = m.group(1)
+        recode = ''.join(d[c] for c in num)
+        word = num
+        for w in words:
+            if re.match(recode, w, re.I):
+                word = w
+                break
+        s = s.replace(num, word)
+    await ctx.channel.send(s)
 
 @bot.command('grunty')
 async def grunty(ctx: commands.Context):
@@ -670,6 +771,17 @@ def get_klungo_greet(message: discord.Message):
    cmdstr = ' '.join('`!{}`'.format(cmd) for cmd in cmds)
    return f"{greet}, {them}. {thing}\n||Supported commands: " + cmdstr + "||"
 
+def said_bad_word(irc_resp:bytes) -> bool:
+   if not os.path.exists('.blacklist'):
+      return False
+   with open('.blacklist') as bf:
+      bad_words = bf.readlines()
+   irc_resp = irc_resp.decode('utf-8').lower()
+   for bad_word in bad_words:
+      if bad_word in irc_resp:
+         return True
+   return False
+
 def get_markov_fun(msg):
    sock = socket.socket()
    try:
@@ -689,11 +801,21 @@ def get_markov_fun(msg):
       #sock.send(b'JOIN #duh\n')
       time.sleep(0.1)
       #print("join>", sock.recv(4096))
-      print("Sending:", 'PRIVMSG Klungo {msg}'.format(msg=msg).encode('utf-8'))
-      sock.send('PRIVMSG Klungo {msg}\n'.format(msg=msg).encode('utf-8'))
-      sock.settimeout(2)
-      resp = sock.recv(4096)
-      print(resp)
+      bad = True
+      tries = 0
+      resp = b''
+      while bad:
+         print("Sending:", 'PRIVMSG Klungo {msg}'.format(msg=msg).encode('utf-8'))
+         sock.send('PRIVMSG Klungo {msg}\n'.format(msg=msg).encode('utf-8'))
+         sock.settimeout(2)
+         resp = sock.recv(4096)
+         print(resp)
+         if not said_bad_word(resp):
+            bad = False
+         time.sleep(0.1)
+         tries += 1
+         if tries > 3:
+            break
       sock.send(b'QUIT\n')
       if resp.find(b'PRIVMSG planktonbot :')>0:
          cleanresp = resp[resp.find(b'PRIVMSG planktonbot :')+len(b'PRIVMSG planktonbot :'):].decode('utf-8').strip()

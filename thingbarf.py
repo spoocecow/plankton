@@ -758,7 +758,7 @@ def get_some_stupidnames(num=1):
         if lucky:
             post = ' _(#{})_'.format(name_chronos[name]+1)
         if (',' in name) and g_verbose:
-            n, rest = name.split(',')
+            n, rest = name.split(',', 1)
             yield '{} _({})_'.format(n.strip(), rest.strip()) + post
         else:
             yield name.split(',')[0].strip() + post
@@ -767,14 +767,14 @@ def get_some_newpidnames(num=1):
     with open(os.path.join(cwd, 'txt', 'plot', 'stupidnames.txt'), encoding='utf-8') as names_f:
         names = names_f.readlines()
     name_chronos = {name: i for i, name in enumerate(names)}
-    lucky = random.random() < 0.501
+    lucky = random.random() < 0.666
     N = len(names)
     for name in random.choices(names, weights=range(N), k=num):
         post = ''
         if lucky:
             post = ' _(#{})_'.format(name_chronos[name]+1)
         if (',' in name) and g_verbose:
-            n, rest = name.split(',')
+            n, rest = name.split(',', 1)
             yield '{} _({})_'.format(n.strip(), rest.strip()) + post
         else:
             yield name.split(',')[0].strip() + post
@@ -927,7 +927,9 @@ def get_some_gamefaqs(num=1):
                 break
         final_fn = os.path.join(faqdir, selected_fn)
         pp = get_paragraph(final_fn)
-        if pp:
+        wordcount = len(re.findall(r"\w+\W", pp))
+        tokencount = len(pp.split())
+        if pp and (wordcount>10 or tokencount>25):
             # ./6th/dreamcast/250618-resident-evil-code-veronica/faqs/250618-resident-evil-code-veronica-faqs-7455.txt
             # ->
             # dreamcast/250618-resident-evil-code-veronica-faqs-7455
@@ -1054,7 +1056,7 @@ g_thing_map = {
     'words': get_some_english,
     'rooms': get_some_rooms,
     'tweets': get_some_faketweets,
-    'fakefaqs': get_some_fakefaqs,
+    #'fakefaqs': get_some_fakefaqs,
 }
 
 
