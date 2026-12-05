@@ -25,13 +25,11 @@ assert 'LETUP' in state['options']
 
 res, p, state = worble.play_round('RIFFS', 'WRONG')
 res, p, state = worble.play_round('RIFFS', 'RESTS', state)
-# TODO: how to properly encode that there is exactly one S? this game went on to suggest RISKS
 res, p, state = worble.play_round('RIFFS', 'NADIR', state)
 res, p, state = worble.play_round('RIFFS', 'GULCH', state)
-# 2 options claimed, RISKS suggested here
+# 2 options claimed, RISKS incorrectly suggested here
 assert 'RIFFS' in state['options']
-if 'RISKS' in state['options']:
-    print("TODO FIX IMPLIED LETTER COUNTS!!!")
+assert 'RISKS' not in state['options']
 
 
 

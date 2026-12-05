@@ -7,7 +7,7 @@ import re
 import string
 from typing import Never, Any, Generator
 
-history_entry = collections.namedtuple('history', ('guess', 'mask', 'contains', 'excludes'))
+history_entry = collections.namedtuple('history', ('guess', 'mask', 'contains', 'excludes', 'implied_counts'))
 
 def has_digits(_str):
    for _l in _str:
@@ -69,11 +69,13 @@ def candidates(mask:str='.....', contains:str='', excludes:str='') -> Generator[
 
 def candidates2(history:list[history_entry]=None) -> Generator[str, Any, None]:
 
-    #m = re.compile(f'^{mask}$')
     guesses = [t.guess for t in history]
     masks = [t.mask for t in history]
     conts = [t.contains for t in history]
     total_excludes = ''.join([t.excludes.replace('.', '') for t in history])
+    total_counts = {}
+    for t in history:
+        total_counts.update(t.implied_counts)
     for w in g_words:
         # ez: no previous guesses
         if w in guesses:
@@ -88,7 +90,15 @@ def candidates2(history:list[history_entry]=None) -> Generator[str, Any, None]:
         if skip:
             continue
 
-        # trickier: nothing matching existing positioning rules
+        # mildly ez: enforce our believed letter counts
+        for letter, count in total_counts.items():
+            if w.count(letter) != count:
+                skip = True
+                break
+        if skip:
+            continue
+
+        # trickier: enforce existing positioning rules
         for m in masks:
             if not re.match(m, w):
                 skip = True
@@ -96,21 +106,18 @@ def candidates2(history:list[history_entry]=None) -> Generator[str, Any, None]:
         if skip:
             continue
 
-        # uhh not that tricky tbh: no words containing letters we know are in there
-        for cont in conts:
-            for c in cont:
-                if c != '.' and c not in w:
-                    skip = True
-                    break
-            if skip:
-                break
-        if skip:
-            continue
-
-        # new tricky: no words containing letters in positions already marked as yellow
+        # trickiest: yellows
         for cont in conts:
             for i, c in enumerate(cont):
-                if c != '.' and w[i] == c:
+                # ignore blanks
+                if c == '.':
+                    continue
+                # if we know the secret contains `c`, exclude any `w` that doesn't have `c`
+                if c not in w:
+                    skip = True
+                    break
+                # if a previous guess tried `c` in position `i` and got yellow'd, exclude any `w` with `c` in position `i`
+                if w[i] == c:
                     skip = True
                     break
             if skip:
@@ -130,11 +137,13 @@ def pick(mask:str='.....', contains:str='', excludes:str='') -> str:
 def pick2(history:list[history_entry]=None, autoplaying=False) -> str:
     default = '.' * g_width
     if history:
-        _, mask, contains, excls = history[-1]
+        _, mask, contains, excls, counts = history[-1]
         mask = combine_masks([t.mask for t in history])
         contains = ''.join([t.contains.replace('.', '') for t in history])
         excludes = ''.join([t.excludes.replace('.', '') for t in history])
-        legal = list(candidates(mask, contains, excludes))
+        #legal = list(candidates(mask, contains, excludes))
+        legal = list(candidates2(history))
+        return random.choice(legal)
     else:
         legal = list(candidates(mask=default))
     # for prev_guess, _, prev_contains, _ in history:
@@ -200,7 +209,17 @@ def eval_guess2(secret:str, guess:str) -> tuple[history_entry, str]:
 
     # TODO: this scheme still discards some word-level (as opposed to position-level) information
     # TODO: e.g. a secret of RIFFS and a guess of RESTS doesn't (directly) record "there is exactly 1 S"
-    return history_entry(guess, ''.join(mask), ''.join(contains), ''.join(excludes)), ''.join(printout)
+    implied_counts = {}
+    for letter in guess:
+        if letter in excludes:
+            continue
+        if guess.count(letter) > mask.count(letter) + contains.count(letter):
+            # guessed letter in multiple positions, but not all of them were confirmed
+            implied_counts[letter] = mask.count(letter) + contains.count(letter)
+    return (
+        history_entry(guess, ''.join(mask), ''.join(contains), ''.join(excludes), implied_counts),
+        ''.join(printout)
+    )
 
 
 g_default_stats = {1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0, STUMPED: 0}
